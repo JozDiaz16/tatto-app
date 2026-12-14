@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+/* Paleta "Tinta y oro". Para cambiar los colores de TODA la app, edita solo estas líneas. */
+@theme {
+  --color-fondo: #f3eee6;          /* fondo general (papel cálido) */
+  --color-tarjeta: #ffffff;        /* tarjetas y barra de abajo */
+  --color-borde: #e2d9cc;          /* bordes y días con citas */
+  --color-texto: #1a1816;          /* texto principal */
+  --color-suave: #6e675d;          /* texto secundario */
+  --color-primario: #1a1816;       /* botones y bloque oscuro */
+  --color-sobre-primario: #ffffff; /* texto sobre los botones */
+  --color-acento: #d9a441;         /* cifra de ingresos (dorado) */
+  --color-positivo: #2f6b4f;       /* cifras positivas (verde) */
+  --color-peligro: #a32a2a;        /* errores y gastos */
+}
+
+body {
+  margin: 0;
+  background: var(--color-fondo);
+}

@@ -1,0 +1,348 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+import { enlaceWhatsApp, fechaCorta, pesos } from '../lib/formato'
+import { cargarTatuajes, cobradoTotal, saldo, sesionesHechas } from '../lib/finanzas'
+import type { TatuajeConSesiones } from '../lib/finanzas'
+import { claseVeredicto, edadDe, promedioCalif, veredicto } from '../lib/clientes'
+
+type Rating = {
+  id: string
+  puntualidad: number | null
+  trato: number | null
+  comportamiento: number | null
+  notas: string | null
+  created_at: string
+}
+
+export default function ClienteFicha() {
+  const { id } = useParams()
+
+  const [cargado, setCargado] = useState(false)
+  const [nombre, setNombre] = useState('')
+  const [telefono, setTelefono] = useState('')
+  const [fechaNac, setFechaNac] = useState('')
+  const [alergias, setAlergias] = useState('')
+  const [notas, setNotas] = useState('')
+  const [mensaje, setMensaje] = useState('')
+
+  const [tatuajes, setTatuajes] = useState<TatuajeConSesiones[]>([])
+  const [ratings, setRatings] = useState<Rating[]>([])
+  const [puntualidad, setPuntualidad] = useState('5')
+  const [trato, setTrato] = useState('5')
+  const [comportamiento, setComportamiento] = useState('5')
+  const [notaCalif, setNotaCalif] = useState('')
+  const [error, setError] = useState('')
+  const [otros, setOtros] = useState<{ id: string; nombre: string; telefono: string | null }[]>([])
+  const [aFusionar, setAFusionar] = useState('')
+
+  const cargar = useCallback(async () => {
+    if (!id) return
+    const [c, r, t] = await Promise.all([
+      supabase
+        .from('clients')
+        .select('nombre, telefono, fecha_nacimiento, alergias, notas')
+        .eq('id', id)
+        .maybeSingle(),
+      supabase
+        .from('client_ratings')
+        .select('id, puntualidad, trato, comportamiento, notas, created_at')
+        .eq('client_id', id)
+        .order('created_at', { ascending: false }),
+      cargarTatuajes(),
+    ])
+    const err = c.error?.message ?? r.error?.message ?? t.error
+    if (err) {
+      setError(err)
+      return
+    }
+    setError('')
+    if (c.data) {
+      setNombre(c.data.nombre ?? '')
+      setTelefono(c.data.telefono ?? '')
+      setFechaNac(c.data.fecha_nacimiento ?? '')
+      setAlergias(c.data.alergias ?? '')
+      setNotas(c.data.notas ?? '')
+    }
+    setRatings((r.data ?? []) as Rating[])
+    setTatuajes(t.tatuajes.filter((x) => x.client_id === id))
+    setCargado(true)
+  }, [id])
+
+  useEffect(() => {
+    cargar()
+  }, [cargar])
+
+  // Lista de los demás clientes (para unir duplicados)
+  useEffect(() => {
+    supabase
+      .from('clients')
+      .select('id, nombre, telefono')
+      .order('nombre')
+      .then(({ data }) =>
+        setOtros(((data ?? []) as { id: string; nombre: string; telefono: string | null }[]).filter((x) => x.id !== id))
+      )
+  }, [id])
+
+  async function guardarDatos(e: FormEvent) {
+    e.preventDefault()
+    setMensaje('')
+    const { error: err } = await supabase
+      .from('clients')
+      .update({
+        nombre: nombre.trim(),
+        telefono: telefono.trim() || null,
+        fecha_nacimiento: fechaNac || null,
+        alergias: alergias.trim() || null,
+        notas: notas.trim() || null,
+      })
+      .eq('id', id)
+    setMensaje(err ? err.message : 'Guardado.')
+  }
+
+  async function guardarCalificacion(e: FormEvent) {
+    e.preventDefault()
+    setError('')
+    const { data: u } = await supabase.auth.getUser()
+    const uid = u.user?.id
+    if (!uid) {
+      setError('Tu sesión expiró. Vuelve a entrar.')
+      return
+    }
+    const { error: err } = await supabase.from('client_ratings').insert({
+      owner_id: uid,
+      client_id: id,
+      puntualidad: Number(puntualidad),
+      trato: Number(trato),
+      comportamiento: Number(comportamiento),
+      notas: notaCalif.trim() || null,
+    })
+    if (err) {
+      setError(err.message)
+      return
+    }
+    setNotaCalif('')
+    cargar()
+  }
+
+  async function borrarCalificacion(rid: string) {
+    if (!window.confirm('¿Borrar esta calificación?')) return
+    const { error: err } = await supabase.from('client_ratings').delete().eq('id', rid)
+    if (err) setError(err.message)
+    else cargar()
+  }
+
+  async function fusionar() {
+    if (!id || !aFusionar) return
+    const otro = otros.find((x) => x.id === aFusionar)
+    const ok = window.confirm(
+      `¿Unir a "${otro?.nombre}" con ${nombre}? Sus tatuajes, citas, responsivas y calificaciones pasarán a este cliente y el otro registro se borra.`
+    )
+    if (!ok) return
+    const { error: err } = await supabase.rpc('fusionar_clientes', { origen: aFusionar, destino: id })
+    if (err) {
+      setError(err.message)
+      return
+    }
+    setOtros((lista) => lista.filter((x) => x.id !== aFusionar))
+    setAFusionar('')
+    cargar()
+  }
+
+  const prom = promedioCalif(ratings)
+  const v = veredicto(prom)
+  const edad = fechaNac ? edadDe(fechaNac) : null
+  const wa = enlaceWhatsApp(telefono, `Hola ${nombre},`)
+
+  const campo =
+    'w-full min-w-0 rounded-2xl border border-borde bg-tarjeta px-4 py-3 text-base outline-none focus:border-texto'
+  const etiqueta = 'mb-1 block text-sm font-medium text-suave'
+  const tarjeta = 'mt-4 rounded-3xl border border-borde bg-tarjeta p-5'
+
+  if (!cargado && !error) return <p className="text-suave">Cargando...</p>
+
+  return (
+    <div>
+      <Link to="/clientes" className="text-sm font-medium">
+        ‹ Clientes
+      </Link>
+      <h1 className="mt-3 text-3xl font-extrabold">{nombre || 'Cliente'}</h1>
+      {v && (
+        <span className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-semibold ${claseVeredicto(v)}`}>
+          {v} · {prom?.toFixed(1)} de 5
+        </span>
+      )}
+
+      {error && <p className="mt-4 text-sm text-peligro">{error}</p>}
+
+      <form onSubmit={guardarDatos} className={`${tarjeta} space-y-4`}>
+        <h2 className="font-bold">Datos</h2>
+        <label className="block">
+          <span className={etiqueta}>Nombre</span>
+          <input className={campo} value={nombre} onChange={(e) => setNombre(e.target.value)} required />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label>
+            <span className={etiqueta}>Teléfono</span>
+            <input
+              className={campo}
+              type="tel"
+              inputMode="tel"
+              value={telefono}
+              onChange={(e) => setTelefono(e.target.value)}
+            />
+          </label>
+          <label>
+            <span className={etiqueta}>Fecha de nacimiento</span>
+            <input className={campo} type="date" value={fechaNac} onChange={(e) => setFechaNac(e.target.value)} />
+          </label>
+        </div>
+        {wa && (
+          <a href={wa} target="_blank" rel="noreferrer" className="inline-block text-sm font-semibold underline">
+            Abrir WhatsApp
+          </a>
+        )}
+        {edad !== null && (
+          <p className="text-sm text-suave">
+            {edad} años
+            {edad < 18 &&
+              ' · Es menor de edad: revisa qué autorización necesitas de su madre, padre o tutor.'}
+          </p>
+        )}
+        <label className="block">
+          <span className={etiqueta}>Alergias</span>
+          <textarea
+            className={campo}
+            rows={2}
+            placeholder="Látex, anestésicos, tintas..."
+            value={alergias}
+            onChange={(e) => setAlergias(e.target.value)}
+          />
+        </label>
+        <label className="block">
+          <span className={etiqueta}>Notas</span>
+          <textarea className={campo} rows={3} value={notas} onChange={(e) => setNotas(e.target.value)} />
+        </label>
+        {mensaje && <p className="text-sm">{mensaje}</p>}
+        <button
+          type="submit"
+          className="w-full rounded-2xl bg-primario py-4 text-lg font-semibold text-sobre-primario"
+        >
+          Guardar datos
+        </button>
+      </form>
+
+      <div className={tarjeta}>
+        <h2 className="font-bold">Tatuajes</h2>
+        {tatuajes.length === 0 && <p className="mt-2 text-suave">Aún no tiene tatuajes.</p>}
+        <div className="mt-3 space-y-4">
+          {tatuajes.map((t) => (
+            <div key={t.id}>
+              <p className="font-semibold">{t.idea ?? 'Sin descripción'}</p>
+              <p className="text-sm text-suave">
+                {t.estado === 'en_proceso' ? 'En curso' : t.estado === 'terminado' ? 'Terminado' : 'Cancelado'} ·{' '}
+                {sesionesHechas(t)} de ~{t.sesiones_estimadas} sesiones · Cobrado {pesos(cobradoTotal(t))} de{' '}
+                {pesos(t.precio)}
+                {t.estado === 'en_proceso' && ` · Falta ${pesos(saldo(t))}`}
+              </p>
+            </div>
+          ))}
+        </div>
+        <Link to="/tatuajes" className="mt-3 inline-block text-sm font-semibold underline">
+          Ver seguimiento
+        </Link>
+      </div>
+
+      <form onSubmit={guardarCalificacion} className={`${tarjeta} space-y-4`}>
+        <h2 className="font-bold">Calificación privada</h2>
+        <p className="text-sm text-suave">
+          Solo tú la ves. Anota hechos (llegó tarde, canceló, trato) para decidir si le das cita otra vez.
+        </p>
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            ['Puntualidad', puntualidad, setPuntualidad],
+            ['Trato', trato, setTrato],
+            ['Conducta', comportamiento, setComportamiento],
+          ].map(([texto, valor, cambiar]) => (
+            <label key={texto as string}>
+              <span className={etiqueta}>{texto as string}</span>
+              <select
+                className={campo}
+                value={valor as string}
+                onChange={(e) => (cambiar as (v: string) => void)(e.target.value)}
+              >
+                {[5, 4, 3, 2, 1].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        <textarea
+          className={campo}
+          rows={2}
+          placeholder="Nota (opcional)"
+          value={notaCalif}
+          onChange={(e) => setNotaCalif(e.target.value)}
+        />
+        <button
+          type="submit"
+          className="w-full rounded-2xl bg-primario py-3 text-base font-semibold text-sobre-primario"
+        >
+          Guardar calificación
+        </button>
+
+        {ratings.length > 0 && (
+          <div className="space-y-3 border-t border-borde pt-4">
+            {ratings.map((r) => (
+              <div key={r.id} className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold">
+                    {fechaCorta(r.created_at)} · Puntualidad {r.puntualidad} · Trato {r.trato} · Conducta{' '}
+                    {r.comportamiento}
+                  </p>
+                  {r.notas && <p className="text-sm text-suave">{r.notas}</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => borrarCalificacion(r.id)}
+                  className="text-sm text-peligro underline"
+                >
+                  Borrar
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </form>
+
+      <div className={tarjeta}>
+        <h2 className="font-bold">¿Cliente duplicado?</h2>
+        <p className="mt-1 text-sm text-suave">
+          Si esta persona aparece dos veces, elige el otro registro y se unirá a este: sus tatuajes, citas,
+          responsivas y calificaciones pasarán aquí, y el otro registro se borra.
+        </p>
+        <select className={`${campo} mt-3`} value={aFusionar} onChange={(e) => setAFusionar(e.target.value)}>
+          <option value="">Elige el registro duplicado...</option>
+          {otros.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.nombre}
+              {o.telefono ? ` · ${o.telefono}` : ''}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          disabled={!aFusionar}
+          onClick={fusionar}
+          className="mt-3 w-full rounded-2xl border border-borde py-3 font-semibold disabled:opacity-50"
+        >
+          Unir con este cliente
+        </button>
+      </div>
+    </div>
+  )
+}
