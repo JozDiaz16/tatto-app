@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { enlaceWhatsApp, fechaCorta, pesos } from '../lib/formato'
 import { cargarTatuajes, cobradoTotal, saldo, sesionesHechas } from '../lib/finanzas'
@@ -18,6 +18,7 @@ type Rating = {
 
 export default function ClienteFicha() {
   const { id } = useParams()
+  const navigate = useNavigate()
 
   const [cargado, setCargado] = useState(false)
   const [nombre, setNombre] = useState('')
@@ -131,6 +132,51 @@ export default function ClienteFicha() {
     const { error: err } = await supabase.from('client_ratings').delete().eq('id', rid)
     if (err) setError(err.message)
     else cargar()
+  }
+
+  async function eliminarCliente() {
+    if (!id) return
+
+    const { data: w } = await supabase.from('waivers').select('pdf_path, firma_path').eq('client_id', id)
+    const responsivas = (w ?? []) as { pdf_path: string | null; firma_path: string | null }[]
+
+    const idsTatuajes = tatuajes.map((t) => t.id)
+    let fotos: { path: string }[] = []
+    if (idsTatuajes.length) {
+      const r = await supabase.from('tattoo_photos').select('path').in('tattoo_id', idsTatuajes)
+      fotos = (r.data ?? []) as { path: string }[]
+    }
+
+    const ok = window.confirm(
+      `¿Eliminar a ${nombre}?\n\nSe borrarán para siempre: ${tatuajes.length} tatuaje(s) con sus citas y el dinero cobrado (tus totales cambiarán), ${responsivas.length} responsiva(s) firmada(s), ${fotos.length} foto(s) y sus calificaciones.\n\nNo se puede deshacer.`
+    )
+    if (!ok) return
+
+    // Primero se borran los archivos guardados (PDF, firmas y fotos)
+    const rutasResponsivas = responsivas
+      .flatMap((x) => [x.pdf_path, x.firma_path])
+      .filter((p): p is string => !!p)
+    if (rutasResponsivas.length) {
+      const r = await supabase.storage.from('responsivas').remove(rutasResponsivas)
+      if (r.error || (r.data?.length ?? 0) === 0) {
+        setError('No se pudieron borrar los PDF guardados. Ejecuta el SQL de esta actualización y vuelve a intentarlo.')
+        return
+      }
+    }
+    if (fotos.length) {
+      const r = await supabase.storage.from('fotos').remove(fotos.map((f) => f.path))
+      if (r.error || (r.data?.length ?? 0) === 0) {
+        setError('No se pudieron borrar las fotos guardadas. Ejecuta el SQL de esta actualización y vuelve a intentarlo.')
+        return
+      }
+    }
+
+    const { error: err } = await supabase.from('clients').delete().eq('id', id)
+    if (err) {
+      setError(err.message)
+      return
+    }
+    navigate('/clientes')
   }
 
   async function fusionar() {
@@ -341,6 +387,21 @@ export default function ClienteFicha() {
           className="mt-3 w-full rounded-2xl border border-borde py-3 font-semibold disabled:opacity-50"
         >
           Unir con este cliente
+        </button>
+      </div>
+
+      <div className={tarjeta}>
+        <h2 className="font-bold">Eliminar cliente</h2>
+        <p className="mt-1 text-sm text-suave">
+          Borra a este cliente con sus tatuajes, citas, responsivas, fotos y calificaciones. Los totales de
+          ingresos cambian porque se borra el dinero cobrado. No se puede deshacer.
+        </p>
+        <button
+          type="button"
+          onClick={eliminarCliente}
+          className="mt-3 w-full rounded-2xl border border-peligro py-3 font-semibold text-peligro"
+        >
+          Eliminar cliente
         </button>
       </div>
     </div>

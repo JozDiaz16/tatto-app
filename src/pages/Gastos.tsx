@@ -6,7 +6,6 @@ import { cargarCitasPeriodo, cargarPorcentaje, datosVacios, resumen } from '../l
 import type { DatosPeriodo } from '../lib/finanzas'
 
 const categorias = {
-  impuestos_cuotas: 'Impuestos y cuotas',
   agujas_tintas_material: 'Agujas, tintas y material',
   estudio_alquiler: 'Estudio / alquiler',
   formacion: 'Formación',
@@ -14,6 +13,9 @@ const categorias = {
   otros: 'Otros',
 }
 type Categoria = keyof typeof categorias
+
+// Si quedara algún gasto viejo con una categoría que ya no existe, se muestra como "Otros"
+const etiquetaCategoria = (c: string) => (categorias as Record<string, string>)[c] ?? 'Otros'
 
 type Gasto = {
   id: string
@@ -148,7 +150,7 @@ export default function Gastos() {
     <div>
       <h1 className="text-3xl font-extrabold">Mis gastos</h1>
       <p className="mt-1 text-suave">
-        Impuestos, agujas, tintas, material... para saber lo que te queda de verdad
+        Agujas, tintas, material, estudio... para saber lo que te queda de verdad
       </p>
 
       <div className="mt-4 flex gap-3">
@@ -247,7 +249,7 @@ export default function Gastos() {
             <span className={etiqueta}>Concepto</span>
             <input
               className={campo}
-              placeholder="Cartuchos, impuestos..."
+              placeholder="Cartuchos, tintas..."
               value={concepto}
               onChange={(e) => setConcepto(e.target.value)}
               required
@@ -318,7 +320,7 @@ export default function Gastos() {
             {porCategoria.map(([clave, total]) => (
               <div key={clave}>
                 <div className="flex justify-between text-sm">
-                  <span>{categorias[clave as Categoria]}</span>
+                  <span>{etiquetaCategoria(clave)}</span>
                   <span className="font-semibold">{pesos(total)}</span>
                 </div>
                 <div className="mt-1 h-2 rounded-full bg-fondo">
@@ -342,7 +344,7 @@ export default function Gastos() {
                 <div>
                   <p className="font-semibold">{g.concepto}</p>
                   <p className="text-sm text-suave">
-                    {fechaCorta(g.dia)} · {categorias[g.categoria]}
+                    {fechaCorta(g.dia)} · {etiquetaCategoria(g.categoria)}
                   </p>
                 </div>
                 <div className="text-right">
