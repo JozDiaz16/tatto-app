@@ -25,6 +25,7 @@ export default function Citas() {
   const [dia, setDia] = useState(aFechaLocal(new Date()))
   const [citas, setCitas] = useState<Cita[]>([])
   const [tatuajes, setTatuajes] = useState<TatuajeConSesiones[]>([])
+  const [conResponsiva, setConResponsiva] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
   const [conteos, setConteos] = useState({ pendientes: 0, anulaciones: 0 })
 
@@ -37,7 +38,7 @@ export default function Citas() {
     const desde = new Date(mes.getFullYear(), mes.getMonth(), 1)
     const hasta = new Date(mes.getFullYear(), mes.getMonth() + 1, 1)
 
-    const [c, t] = await Promise.all([
+    const [c, t, w] = await Promise.all([
       supabase
         .from('appointments')
         .select('id, inicio, duracion_min, avisar_si_falla, estado, tattoo_id, clients(nombre, telefono)')
@@ -45,6 +46,7 @@ export default function Citas() {
         .lt('inicio', hasta.toISOString())
         .order('inicio'),
       cargarTatuajes(),
+      supabase.from('waivers').select('tattoo_id'),
     ])
 
     const err = c.error?.message ?? t.error
@@ -55,6 +57,13 @@ export default function Citas() {
     setError('')
     setCitas((c.data ?? []) as unknown as Cita[])
     setTatuajes(t.tatuajes)
+    setConResponsiva(
+      new Set(
+        ((w.data ?? []) as { tattoo_id: string | null }[])
+          .map((x) => x.tattoo_id)
+          .filter((x): x is string => !!x)
+      )
+    )
   }, [mes])
 
   useEffect(() => {
@@ -88,6 +97,13 @@ export default function Citas() {
   }
 
   function abrirHecha(c: Cita) {
+    if (
+      !conResponsiva.has(c.tattoo_id) &&
+      !window.confirm(
+        'Este tatuaje NO tiene responsiva firmada (carta de consentimiento y cuestionario).\n\n¿Marcar como hecha de todos modos?'
+      )
+    )
+      return
     const t = tatuajePorId.get(c.tattoo_id)
     setAbierta(c.id)
     setCobro(t ? String(saldo(t)) : '')
