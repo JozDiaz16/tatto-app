@@ -37,6 +37,7 @@ export default function ClienteFicha() {
   const [error, setError] = useState('')
   const [otros, setOtros] = useState<{ id: string; nombre: string; telefono: string | null }[]>([])
   const [aFusionar, setAFusionar] = useState('')
+  const [responsivas, setResponsivas] = useState<{ id: string; firmada_en: string; url: string | null }[]>([])
 
   const cargar = useCallback(async () => {
     if (!id) return
@@ -74,6 +75,29 @@ export default function ClienteFicha() {
   useEffect(() => {
     cargar()
   }, [cargar])
+
+  // Responsivas firmadas de este cliente
+  useEffect(() => {
+    async function cargarResponsivas() {
+      if (!id) return
+      const { data } = await supabase
+        .from('waivers')
+        .select('id, firmada_en, pdf_path')
+        .eq('client_id', id)
+        .order('firmada_en', { ascending: false })
+      const filas = (data ?? []) as { id: string; firmada_en: string; pdf_path: string }[]
+      const urls: Record<string, string> = {}
+      if (filas.length) {
+        const r = await supabase.storage.from('responsivas').createSignedUrls(
+          filas.map((f) => f.pdf_path),
+          3600
+        )
+        for (const x of r.data ?? []) if (x.path && x.signedUrl) urls[x.path] = x.signedUrl
+      }
+      setResponsivas(filas.map((f) => ({ id: f.id, firmada_en: f.firmada_en, url: urls[f.pdf_path] ?? null })))
+    }
+    cargarResponsivas()
+  }, [id])
 
   // Lista de los demás clientes (para unir duplicados)
   useEffect(() => {
@@ -298,6 +322,25 @@ export default function ClienteFicha() {
         <Link to="/tatuajes" className="mt-3 inline-block text-sm font-semibold underline">
           Ver seguimiento
         </Link>
+      </div>
+
+      <div className={tarjeta}>
+        <h2 className="font-bold">Responsivas firmadas</h2>
+        {responsivas.length === 0 && <p className="mt-2 text-suave">Aún no tiene responsivas.</p>}
+        <div className="mt-3 space-y-2">
+          {responsivas.map((r) => (
+            <div key={r.id} className="flex items-center justify-between">
+              <span className="text-sm">{fechaCorta(r.firmada_en)}</span>
+              {r.url ? (
+                <a href={r.url} target="_blank" rel="noreferrer" className="text-sm font-semibold underline">
+                  Ver PDF
+                </a>
+              ) : (
+                <span className="text-sm text-suave">No disponible</span>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
 
       <form onSubmit={guardarCalificacion} className={`${tarjeta} space-y-4`}>
